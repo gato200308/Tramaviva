@@ -1,0 +1,301 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+BACKEND="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ENV_FILE="$BACKEND/.env.test"
+PORT="${TEST_HTTP_PORT:-18081}"
+BASE_URL="http://127.0.0.1:$PORT"
+RUN_ID="$(date +%s%N)"
+TEMP_DIR="$(mktemp -d)"
+SERVER_PID=""
+PASSED=0
+
+cleanup() {
+    if [[ -n "$SERVER_PID" ]] && kill -0 "$SERVER_PID" 2>/dev/null; then
+        kill "$SERVER_PID"
+        wait "$SERVER_PID" 2>/dev/null || true
+    fi
+    rm -rf -- "$TEMP_DIR"
+}
+trap cleanup EXIT
+
+if [[ ! -r "$ENV_FILE" ]]; then
+    echo "Falta backend/.env.test; crea la base de pruebas según docs/seguridad.md." >&2
+    exit 2
+fi
+
+while IFS='=' read -r key value; do
+    [[ -z "$key" || "$key" == \#* ]] && continue
+    case "$key" in
+        DB_HOST|DB_PORT|DB_NAME|DB_USER|DB_PASSWORD|DB_CHARSET|APP_KEY) ;;
+        *) echo "Clave de entorno de prueba no permitida." >&2; exit 2 ;;
+    esac
+    if [[ ! "$value" =~ ^[A-Za-z0-9_.-]+$ ]]; then
+        echo "Valor de entorno de prueba inválido." >&2
+        exit 2
+    fi
+    export "$key=$value"
+done < "$ENV_FILE"
+
+if [[ "$DB_NAME" != "tramaviva_test" ]]; then
+    echo "Las pruebas solo pueden ejecutarse contra tramaviva_test." >&2
+    exit 2
+fi
+
+cat > "$TEMP_DIR/mariadb.cnf" <<EOF
+[client]
+host=$DB_HOST
+port=$DB_PORT
+user=$DB_USER
+password=$DB_PASSWORD
+EOF
+chmod 600 "$TEMP_DIR/mariadb.cnf"
+db() {
+    mariadb --defaults-extra-file="$TEMP_DIR/mariadb.cnf" "$DB_NAME" "$@"
+}
+
+if ss -ltn | grep -Fq "127.0.0.1:$PORT "; then
+    echo "El puerto de pruebas $PORT ya está ocupado; no se detuvo ese proceso." >&2
+    exit 2
+fi
+
+db \
+    -N -e "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'auth_sessions';" \
+    > "$TEMP_DIR/schema_count"
+if [[ "$(cat "$TEMP_DIR/schema_count")" == "0" ]]; then
+    db < "$BACKEND/database/schema.sql"
+fi
+
+db \
+    -N -e "SELECT COUNT(*) FROM usuarios WHERE correo = 'taller@tramaviva.local';" \
+    > "$TEMP_DIR/seed_count"
+if [[ "$(cat "$TEMP_DIR/seed_count")" == "0" ]]; then
+    db < "$BACKEND/database/seed.sql"
+fi
+
+(cd "$BACKEND" && exec php tests/prepare_fixtures.php) > "$TEMP_DIR/fixtures.log"
+
+cd "$BACKEND"
+php -S "127.0.0.1:$PORT" -t . router.php > "$TEMP_DIR/server.log" 2>&1 &
+SERVER_PID=$!
+
+ready=0
+for _ in $(seq 1 40); do
+    if curl -sS --max-time 1 -o /dev/null "$BASE_URL/products/list.php" 2>/dev/null; then
+        ready=1
+        break
+    fi
+    sleep 0.25
+done
+if [[ "$ready" != "1" ]]; then
+    echo "No inició el servidor de prueba." >&2
+    exit 1
+fi
+
+request() {
+    local method="$1" path="$2" output="$3" body="${4:-}" token="${5:-}"
+    local args=(-sS --max-time 5 -X "$method" -o "$output" -w '%{http_code}')
+    if [[ -n "$body" ]]; then
+        args+=(-H 'Content-Type: application/json' --data-binary "$body")
+    fi
+    if [[ -n "$token" ]]; then
+        args+=(-H "Authorization: Bearer $token")
+    fi
+    curl "${args[@]}" "$BASE_URL$path"
+}
+
+assert_status() {
+    local expected="$1" actual="$2" file="$3"
+    if [[ "$actual" != "$expected" ]]; then
+        echo "FALLÓ: esperado HTTP $expected, recibido $actual ($(basename "$file"))." >&2
+        cat "$file" >&2
+        exit 1
+    fi
+    python3 - "$file" <<'PY'
+import json
+import sys
+with open(sys.argv[1], encoding="utf-8") as response_file:
+    json.load(response_file)
+PY
+    PASSED=$((PASSED + 1))
+}
+
+owner_login='{"correo":"taller@tramaviva.local","contrasena":"tramaviva-demo-2026"}'
+status="$(request POST /auth/login.php "$TEMP_DIR/owner_login.json" "$owner_login")"
+assert_status 200 "$status" "$TEMP_DIR/owner_login.json"
+OWNER_TOKEN="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["token"])' "$TEMP_DIR/owner_login.json")"
+python3 - "$TEMP_DIR/owner_login.json" <<'PY'
+import json
+import sys
+from datetime import datetime, timezone
+data = json.load(open(sys.argv[1], encoding="utf-8"))
+assert data["success"] is True
+assert data["user"]["rol"] == "vendedor"
+assert "contrasena" not in data["user"]
+assert len(data["token"]) == 64
+expires_at = datetime.fromisoformat(data["expires_at"])
+remaining = (expires_at - datetime.now(timezone.utc)).total_seconds()
+assert 7 * 3600 + 59 * 60 <= remaining <= 8 * 3600 + 60
+PY
+echo "PASS login correcto: token presente, usuario sin hash."
+token_hash_count="$(cd "$BACKEND" && SECURITY_TEST_TOKEN="$OWNER_TOKEN" php -r '
+require "auth/db.php";
+$stmt = $conn->prepare("SELECT COUNT(*) FROM auth_sessions WHERE token_hash = :hash");
+$stmt->execute(["hash" => hash("sha256", getenv("SECURITY_TEST_TOKEN"))]);
+echo $stmt->fetchColumn();
+')"
+if [[ "$token_hash_count" != "1" ]]; then
+    echo "FALLÓ: la sesión no quedó almacenada únicamente como hash." >&2
+    exit 1
+fi
+echo "PASS almacenamiento de sesión: la base contiene el hash, no el token."
+
+bad_login='{"correo":"taller@tramaviva.local","contrasena":"incorrecta"}'
+status="$(request POST /auth/login.php "$TEMP_DIR/bad_login.json" "$bad_login")"
+assert_status 401 "$status" "$TEMP_DIR/bad_login.json"
+if grep -Eq 'contrasena|password_hash|token' "$TEMP_DIR/bad_login.json"; then
+    echo "FALLÓ: respuesta de login fallido expone datos sensibles." >&2
+    exit 1
+fi
+echo "PASS login incorrecto: HTTP 401, sin hash ni token."
+
+UNAUTH_COUNT=0
+for route in \
+    'GET /products/list_by_vendedor.php' \
+    'POST /products/add.php' \
+    'PUT /products/update.php' \
+    'DELETE /products/delete.php' \
+    'POST /auth/edit_profile.php' \
+    'POST /orders/create.php' \
+    'GET /orders/list.php' \
+    'POST /favoritos/add.php' \
+    'DELETE /favoritos/delete.php' \
+    'GET /metodos_pago/list.php' \
+    'POST /metodos_pago/add.php' \
+    'DELETE /metodos_pago/delete.php' \
+    'POST /envios/list_by_user.php'; do
+    read -r method path <<< "$route"
+    status="$(request "$method" "$path" "$TEMP_DIR/unauthorized.json")"
+    assert_status 401 "$status" "$TEMP_DIR/unauthorized.json"
+    UNAUTH_COUNT=$((UNAUTH_COUNT + 1))
+done
+echo "PASS acceso sin token: $UNAUTH_COUNT rutas protegidas responden HTTP 401."
+
+run_email="registro-$RUN_ID@tramaviva.local"
+register_body="$(printf '{"nombre":"Usuario de prueba","correo":"%s","contrasena":"usuario-pruebas-2026","rol":"vendedor"}' "$run_email")"
+status="$(request POST /auth/register.php "$TEMP_DIR/register.json" "$register_body")"
+assert_status 201 "$status" "$TEMP_DIR/register.json"
+db -N -e "SELECT rol FROM usuarios WHERE correo = '$run_email';" > "$TEMP_DIR/role"
+if [[ "$(cat "$TEMP_DIR/role")" != "usuario" ]]; then
+    echo "FALLÓ: registro público pudo asignar rol vendedor." >&2
+    exit 1
+fi
+status="$(request POST /auth/login.php "$TEMP_DIR/regular_login.json" \
+    "$(printf '{"correo":"%s","contrasena":"usuario-pruebas-2026"}' "$run_email")")"
+assert_status 200 "$status" "$TEMP_DIR/regular_login.json"
+REGULAR_TOKEN="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["token"])' "$TEMP_DIR/regular_login.json")"
+status="$(request POST /products/add.php "$TEMP_DIR/regular_create.json" \
+    '{"nombre":"No autorizado","descripcion":"test","precio":1,"stock":1}' "$REGULAR_TOKEN")"
+assert_status 403 "$status" "$TEMP_DIR/regular_create.json"
+echo "PASS registro con rol vendedor: cuenta queda como usuario y no puede crear productos."
+printf 'SI\n' | php scripts/promote_seller.php "$run_email" > "$TEMP_DIR/promotion.log"
+db -N -e "SELECT rol FROM usuarios WHERE correo = '$run_email';" > "$TEMP_DIR/promoted_role"
+if [[ "$(cat "$TEMP_DIR/promoted_role")" != "vendedor" ]]; then
+    echo "FALLÓ: el script CLI no convirtió el usuario de prueba." >&2
+    exit 1
+fi
+PASSED=$((PASSED + 1))
+echo "PASS ascenso de rol: solo el script CLI convierte al usuario en vendedor."
+
+foreign_id="$(db -N -e "SELECT p.id FROM productos p JOIN usuarios u ON u.id=p.vendedor_id WHERE u.correo='test-vendedor@tramaviva.local' AND p.nombre='TEST Producto de propietaria' LIMIT 1;")"
+owner_two_login='{"correo":"test-vendedor@tramaviva.local","contrasena":"tramaviva-test-2026"}'
+status="$(request POST /auth/login.php "$TEMP_DIR/owner_two.json" "$owner_two_login")"
+assert_status 200 "$status" "$TEMP_DIR/owner_two.json"
+OWNER_TWO_TOKEN="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["token"])' "$TEMP_DIR/owner_two.json")"
+
+created_product_body="$(printf '{"nombre":"TEST Propietario %s","descripcion":"producto de prueba","precio":12.50,"stock":2,"vendedor_id":999999}' "$RUN_ID")"
+status="$(request POST /products/add.php "$TEMP_DIR/create_product.json" "$created_product_body" "$OWNER_TOKEN")"
+assert_status 201 "$status" "$TEMP_DIR/create_product.json"
+created_product_id="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["id"])' "$TEMP_DIR/create_product.json")"
+expected_seller_id="$(db -N -e "SELECT id FROM usuarios WHERE correo='taller@tramaviva.local';")"
+actual_seller_id="$(db -N -e "SELECT vendedor_id FROM productos WHERE id=$created_product_id;")"
+if [[ "$actual_seller_id" != "$expected_seller_id" ]]; then
+    echo "FALLÓ: el producto aceptó vendedor_id enviado por el cliente." >&2
+    exit 1
+fi
+echo "PASS creación: vendedor_id se deriva de la sesión, no del cuerpo."
+
+foreign_update="$(printf '{"id":%s,"nombre":"Modificado sin permiso","descripcion":"test","precio":10,"stock":1}' "$foreign_id")"
+status="$(request PUT /products/update.php "$TEMP_DIR/foreign_update.json" "$foreign_update" "$OWNER_TOKEN")"
+assert_status 403 "$status" "$TEMP_DIR/foreign_update.json"
+foreign_name="$(db -N -e "SELECT nombre FROM productos WHERE id = $foreign_id;")"
+if [[ "$foreign_name" != "TEST Producto de propietaria" ]]; then
+    echo "FALLÓ: un intento ajeno modificó el producto." >&2
+    exit 1
+fi
+echo "PASS propiedad: vendedor A no puede editar el producto de vendedor B (HTTP 403)."
+(
+    cd "$BACKEND"
+    SECURITY_TEST_TOKEN="$OWNER_TWO_TOKEN" php -r '
+        require "auth/db.php";
+        $stmt = $conn->prepare("UPDATE auth_sessions SET expires_at = DATE_SUB(UTC_TIMESTAMP(), INTERVAL 1 SECOND) WHERE token_hash = :hash");
+        $stmt->execute(["hash" => hash("sha256", getenv("SECURITY_TEST_TOKEN"))]);
+    '
+)
+status="$(request GET /products/list_by_vendedor.php "$TEMP_DIR/expired.json" '' "$OWNER_TWO_TOKEN")"
+assert_status 401 "$status" "$TEMP_DIR/expired.json"
+echo "PASS vencimiento: una sesión expirada devuelve HTTP 401."
+
+status="$(request POST /metodos_pago/add.php "$TEMP_DIR/card_rejected.json" \
+    '{"tipo":"tarjeta","marca":"visa","ultimos_cuatro":"4242","numero_tarjeta":"4111111111111111","cvv":"123"}' "$OWNER_TOKEN")"
+assert_status 400 "$status" "$TEMP_DIR/card_rejected.json"
+status="$(request POST /metodos_pago/add.php "$TEMP_DIR/card_alias_rejected.json" \
+    '{"tipo":"tarjeta","marca":"visa","ultimos_cuatro":"4242","alias":"4111 1111 1111 1111"}' "$OWNER_TOKEN")"
+assert_status 400 "$status" "$TEMP_DIR/card_alias_rejected.json"
+echo "PASS pago: PAN/CVV enviados son rechazados."
+
+printf 'esto no es una imagen' > "$TEMP_DIR/not-an-image.txt"
+status="$(curl -sS --max-time 5 -X POST -o "$TEMP_DIR/image_rejected.json" -w '%{http_code}' \
+    -H "Authorization: Bearer $OWNER_TOKEN" \
+    -F "imagen=@$TEMP_DIR/not-an-image.txt" "$BASE_URL/products/upload.php")"
+assert_status 400 "$status" "$TEMP_DIR/image_rejected.json"
+echo "PASS imagen: contenido que no es imagen rechazado."
+
+RATE_EMAIL="limite-$RUN_ID@tramaviva.local"
+for attempt in 1 2 3 4; do
+    rate_body="$(printf '{"correo":"%s","contrasena":"clave-invalida"}' "$RATE_EMAIL")"
+    status="$(request POST /auth/login.php "$TEMP_DIR/rate.json" "$rate_body")"
+    assert_status 401 "$status" "$TEMP_DIR/rate.json"
+done
+rate_body="$(printf '{"correo":"%s","contrasena":"clave-invalida"}' "$RATE_EMAIL")"
+status="$(request POST /auth/login.php "$TEMP_DIR/rate.json" "$rate_body")"
+assert_status 429 "$status" "$TEMP_DIR/rate.json"
+echo "PASS límite de intentos: 5.º intento devuelve HTTP 429."
+
+for path in \
+    '/.env' '/.env.test' '/.env.example' \
+    '/database/schema.sql' '/docs/seguridad.md' \
+    '/scripts/promote_seller.php' '/tests/security.sh'; do
+    status="$(curl -sS --max-time 5 -o "$TEMP_DIR/blocked.json" -w '%{http_code}' "$BASE_URL$path")"
+    assert_status 404 "$status" "$TEMP_DIR/blocked.json"
+done
+echo "PASS php -S con router: .env, database/, docs/ y scripts/tests bloqueados."
+
+status="$(request POST /auth/logout.php "$TEMP_DIR/logout.json" '' "$OWNER_TOKEN")"
+assert_status 200 "$status" "$TEMP_DIR/logout.json"
+status="$(request GET /products/list_by_vendedor.php "$TEMP_DIR/revoked.json" '' "$OWNER_TOKEN")"
+assert_status 401 "$status" "$TEMP_DIR/revoked.json"
+echo "PASS logout: token revocado ya no concede acceso."
+for token in "$REGULAR_TOKEN"; do
+    status="$(request POST /auth/logout.php "$TEMP_DIR/other_logout.json" '' "$token")"
+    assert_status 200 "$status" "$TEMP_DIR/other_logout.json"
+done
+
+if grep -Fq "$OWNER_TOKEN" "$TEMP_DIR/server.log" \
+    || grep -Fq 'tramaviva-demo-2026' "$TEMP_DIR/server.log" \
+    || grep -Fq 'password_hash' "$TEMP_DIR/server.log"; then
+    echo "FALLÓ: un secreto apareció en el log del servidor." >&2
+    exit 1
+fi
+echo "PASS logs: no contienen token, contraseña ni hash."
+echo "Resultado: $PASSED comprobaciones completadas; base aislada: tramaviva_test."
