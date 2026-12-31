@@ -1,10 +1,9 @@
 import 'package:flutter/material.dart';
-import 'package:http/http.dart' as http;
 import 'dart:convert';
-import '../config/api_config.dart';
+import '../services/api_client.dart';
+import '../services/session_service.dart';
 
 class EditProfileScreen extends StatefulWidget {
-  final String id;
   final String nombre;
   final String correo;
   final String direccion;
@@ -13,7 +12,6 @@ class EditProfileScreen extends StatefulWidget {
 
   const EditProfileScreen({
     super.key,
-    required this.id,
     required this.nombre,
     required this.correo,
     required this.direccion,
@@ -50,34 +48,63 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   Future<void> guardarCambios() async {
     if (!_formKey.currentState!.validate()) return;
 
-    final url = '${ApiConfig.baseUrl}/usuarios_update.php';
-    final body = {
-      'id': widget.id,
-      'nombre': nombreController.text,
-      'direccion': direccionController.text,
-      'telefono': telefonoController.text,
-    };
-
     try {
-      final response = await http.post(
-        Uri.parse(url),
-        headers: ApiConfig.defaultHeaders,
-        body: jsonEncode(body),
+      final response = await ApiClient.postJson(
+        '/auth/edit_profile.php',
+        body: {
+          'nombre': nombreController.text,
+          'correo': widget.correo,
+          'direccion': direccionController.text,
+          'telefono': telefonoController.text,
+        },
+        authenticated: true,
       );
-      if (response.statusCode == 200) {
+      final data = jsonDecode(response.body);
+      if (response.statusCode == 200 &&
+          data is Map &&
+          data['success'] == true &&
+          data['user'] is Map) {
+        await SessionService.saveUser(
+          Map<String, dynamic>.from(data['user'] as Map),
+        );
+        if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Perfil actualizado correctamente')),
         );
-        Navigator.pop(context);
-      } else {
+        Navigator.pop(context, true);
+      } else if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error al actualizar: ${response.body}')),
+          SnackBar(
+            content: Text(
+              ApiClient.messageFor(
+                response.statusCode,
+                fallback: 'No se pudo actualizar el perfil.',
+                responseBody: response.body,
+              ),
+            ),
+          ),
         );
       }
-    } catch (e) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Error de red: $e')),
-      );
+    } on ApiException catch (exception) {
+      if (mounted && exception.statusCode != 401) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(ApiClient.messageFor(exception.statusCode))),
+        );
+      }
+    } on FormatException {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('El servidor devolvió una respuesta inválida.'),
+          ),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('No se pudo conectar con el servidor.')),
+        );
+      }
     }
   }
 
@@ -86,46 +113,54 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     return Scaffold(
       appBar: AppBar(title: const Text('Editar perfil')),
       resizeToAvoidBottomInset: true,
-      body: SingleChildScrollView(
-        child: Padding(
-          padding: const EdgeInsets.all(16.0),
-          child: Form(
-            key: _formKey,
-            child: Column(
-              children: [
-                TextFormField(
-                  controller: nombreController,
-                  decoration: const InputDecoration(labelText: 'Nombre'),
-                  validator: (value) =>
-                      value == null || value.isEmpty ? 'Ingrese su nombre' : null,
-                ),
-                const SizedBox(height: 16),
-                TextFormField(
-                  controller: direccionController,
-                  decoration: const InputDecoration(labelText: 'Dirección'),
-                  validator: (value) =>
-                      value == null || value.isEmpty ? 'Ingrese su dirección' : null,
-                ),
-                const SizedBox(height: 16),
-                TextFormField(
-                  controller: telefonoController,
-                  decoration: const InputDecoration(labelText: 'Teléfono'),
-                  keyboardType: TextInputType.phone,
-                  validator: (value) =>
-                      value == null || value.isEmpty ? 'Ingrese su teléfono' : null,
-                ),
-                const SizedBox(height: 16),
-                TextFormField(
-                  initialValue: widget.correo,
-                  decoration: const InputDecoration(labelText: 'Correo electrónico'),
-                  enabled: false,
-                ),
-                const SizedBox(height: 24),
-                ElevatedButton(
-                  onPressed: guardarCambios,
-                  child: const Text('Guardar cambios'),
-                ),
-              ],
+      body: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 600),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(16),
+            child: Form(
+              key: _formKey,
+              child: Column(
+                children: [
+                  TextFormField(
+                    controller: nombreController,
+                    decoration: const InputDecoration(labelText: 'Nombre'),
+                    validator: (value) => value == null || value.isEmpty
+                        ? 'Ingrese su nombre'
+                        : null,
+                  ),
+                  const SizedBox(height: 16),
+                  TextFormField(
+                    controller: direccionController,
+                    decoration: const InputDecoration(labelText: 'Dirección'),
+                    validator: (value) => value == null || value.isEmpty
+                        ? 'Ingrese su dirección'
+                        : null,
+                  ),
+                  const SizedBox(height: 16),
+                  TextFormField(
+                    controller: telefonoController,
+                    decoration: const InputDecoration(labelText: 'Teléfono'),
+                    keyboardType: TextInputType.phone,
+                    validator: (value) => value == null || value.isEmpty
+                        ? 'Ingrese su teléfono'
+                        : null,
+                  ),
+                  const SizedBox(height: 16),
+                  TextFormField(
+                    initialValue: widget.correo,
+                    decoration: const InputDecoration(
+                      labelText: 'Correo electrónico',
+                    ),
+                    enabled: false,
+                  ),
+                  const SizedBox(height: 24),
+                  ElevatedButton(
+                    onPressed: guardarCambios,
+                    child: const Text('Guardar cambios'),
+                  ),
+                ],
+              ),
             ),
           ),
         ),

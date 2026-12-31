@@ -49,29 +49,29 @@ if(CMAKE_INSTALL_COMPONENT STREQUAL "Runtime" OR NOT CMAKE_INSTALL_COMPONENT)
 endif()
 
 if(CMAKE_INSTALL_COMPONENT STREQUAL "Runtime" OR NOT CMAKE_INSTALL_COMPONENT)
-  if(EXISTS "$ENV{DESTDIR}/home/santiago/Tramaviva/fronet/build/linux/x64/debug/bundle/guru_app" AND
-     NOT IS_SYMLINK "$ENV{DESTDIR}/home/santiago/Tramaviva/fronet/build/linux/x64/debug/bundle/guru_app")
+  if(EXISTS "$ENV{DESTDIR}/home/santiago/Tramaviva/fronet/build/linux/x64/debug/bundle/tramaviva" AND
+     NOT IS_SYMLINK "$ENV{DESTDIR}/home/santiago/Tramaviva/fronet/build/linux/x64/debug/bundle/tramaviva")
     file(RPATH_CHECK
-         FILE "$ENV{DESTDIR}/home/santiago/Tramaviva/fronet/build/linux/x64/debug/bundle/guru_app"
+         FILE "$ENV{DESTDIR}/home/santiago/Tramaviva/fronet/build/linux/x64/debug/bundle/tramaviva"
          RPATH "$ORIGIN/lib")
   endif()
   list(APPEND CMAKE_ABSOLUTE_DESTINATION_FILES
-   "/home/santiago/Tramaviva/fronet/build/linux/x64/debug/bundle/guru_app")
+   "/home/santiago/Tramaviva/fronet/build/linux/x64/debug/bundle/tramaviva")
   if(CMAKE_WARN_ON_ABSOLUTE_INSTALL_DESTINATION)
     message(WARNING "ABSOLUTE path INSTALL DESTINATION : ${CMAKE_ABSOLUTE_DESTINATION_FILES}")
   endif()
   if(CMAKE_ERROR_ON_ABSOLUTE_INSTALL_DESTINATION)
     message(FATAL_ERROR "ABSOLUTE path INSTALL DESTINATION forbidden (by caller): ${CMAKE_ABSOLUTE_DESTINATION_FILES}")
   endif()
-  file(INSTALL DESTINATION "/home/santiago/Tramaviva/fronet/build/linux/x64/debug/bundle" TYPE EXECUTABLE FILES "/home/santiago/Tramaviva/fronet/build/linux/x64/debug/intermediates_do_not_run/guru_app")
-  if(EXISTS "$ENV{DESTDIR}/home/santiago/Tramaviva/fronet/build/linux/x64/debug/bundle/guru_app" AND
-     NOT IS_SYMLINK "$ENV{DESTDIR}/home/santiago/Tramaviva/fronet/build/linux/x64/debug/bundle/guru_app")
+  file(INSTALL DESTINATION "/home/santiago/Tramaviva/fronet/build/linux/x64/debug/bundle" TYPE EXECUTABLE FILES "/home/santiago/Tramaviva/fronet/build/linux/x64/debug/intermediates_do_not_run/tramaviva")
+  if(EXISTS "$ENV{DESTDIR}/home/santiago/Tramaviva/fronet/build/linux/x64/debug/bundle/tramaviva" AND
+     NOT IS_SYMLINK "$ENV{DESTDIR}/home/santiago/Tramaviva/fronet/build/linux/x64/debug/bundle/tramaviva")
     file(RPATH_CHANGE
-         FILE "$ENV{DESTDIR}/home/santiago/Tramaviva/fronet/build/linux/x64/debug/bundle/guru_app"
-         OLD_RPATH "/home/santiago/Tramaviva/fronet/build/linux/x64/debug/plugins/file_selector_linux:/home/santiago/Tramaviva/fronet/linux/flutter/ephemeral:"
+         FILE "$ENV{DESTDIR}/home/santiago/Tramaviva/fronet/build/linux/x64/debug/bundle/tramaviva"
+         OLD_RPATH "/home/santiago/Tramaviva/fronet/build/linux/x64/debug/plugins/file_selector_linux:/home/santiago/Tramaviva/fronet/build/linux/x64/debug/plugins/flutter_secure_storage_linux:/home/santiago/Tramaviva/fronet/linux/flutter/ephemeral:"
          NEW_RPATH "$ORIGIN/lib")
     if(CMAKE_INSTALL_DO_STRIP)
-      execute_process(COMMAND "/usr/bin/strip" "$ENV{DESTDIR}/home/santiago/Tramaviva/fronet/build/linux/x64/debug/bundle/guru_app")
+      execute_process(COMMAND "/usr/bin/strip" "$ENV{DESTDIR}/home/santiago/Tramaviva/fronet/build/linux/x64/debug/bundle/tramaviva")
     endif()
   endif()
 endif()
@@ -114,6 +114,30 @@ endif()
 
 if(CMAKE_INSTALL_COMPONENT STREQUAL "Runtime" OR NOT CMAKE_INSTALL_COMPONENT)
   list(APPEND CMAKE_ABSOLUTE_DESTINATION_FILES
+   "/home/santiago/Tramaviva/fronet/build/linux/x64/debug/bundle/lib/libflutter_secure_storage_linux_plugin.so")
+  if(CMAKE_WARN_ON_ABSOLUTE_INSTALL_DESTINATION)
+    message(WARNING "ABSOLUTE path INSTALL DESTINATION : ${CMAKE_ABSOLUTE_DESTINATION_FILES}")
+  endif()
+  if(CMAKE_ERROR_ON_ABSOLUTE_INSTALL_DESTINATION)
+    message(FATAL_ERROR "ABSOLUTE path INSTALL DESTINATION forbidden (by caller): ${CMAKE_ABSOLUTE_DESTINATION_FILES}")
+  endif()
+  file(INSTALL DESTINATION "/home/santiago/Tramaviva/fronet/build/linux/x64/debug/bundle/lib" TYPE FILE FILES "/home/santiago/Tramaviva/fronet/build/linux/x64/debug/plugins/flutter_secure_storage_linux/libflutter_secure_storage_linux_plugin.so")
+endif()
+
+if(CMAKE_INSTALL_COMPONENT STREQUAL "Runtime" OR NOT CMAKE_INSTALL_COMPONENT)
+  list(APPEND CMAKE_ABSOLUTE_DESTINATION_FILES
+   "/home/santiago/Tramaviva/fronet/build/linux/x64/debug/bundle/lib/libdartjni.so")
+  if(CMAKE_WARN_ON_ABSOLUTE_INSTALL_DESTINATION)
+    message(WARNING "ABSOLUTE path INSTALL DESTINATION : ${CMAKE_ABSOLUTE_DESTINATION_FILES}")
+  endif()
+  if(CMAKE_ERROR_ON_ABSOLUTE_INSTALL_DESTINATION)
+    message(FATAL_ERROR "ABSOLUTE path INSTALL DESTINATION forbidden (by caller): ${CMAKE_ABSOLUTE_DESTINATION_FILES}")
+  endif()
+  file(INSTALL DESTINATION "/home/santiago/Tramaviva/fronet/build/linux/x64/debug/bundle/lib" TYPE FILE FILES "/home/santiago/Tramaviva/fronet/build/linux/x64/debug/plugins/jni/shared/libdartjni.so")
+endif()
+
+if(CMAKE_INSTALL_COMPONENT STREQUAL "Runtime" OR NOT CMAKE_INSTALL_COMPONENT)
+  list(APPEND CMAKE_ABSOLUTE_DESTINATION_FILES
    "/home/santiago/Tramaviva/fronet/build/linux/x64/debug/bundle/lib/")
   if(CMAKE_WARN_ON_ABSOLUTE_INSTALL_DESTINATION)
     message(WARNING "ABSOLUTE path INSTALL DESTINATION : ${CMAKE_ABSOLUTE_DESTINATION_FILES}")
@@ -147,6 +171,8 @@ if(NOT CMAKE_INSTALL_LOCAL_ONLY)
   include("/home/santiago/Tramaviva/fronet/build/linux/x64/debug/flutter/cmake_install.cmake")
   include("/home/santiago/Tramaviva/fronet/build/linux/x64/debug/runner/cmake_install.cmake")
   include("/home/santiago/Tramaviva/fronet/build/linux/x64/debug/plugins/file_selector_linux/cmake_install.cmake")
+  include("/home/santiago/Tramaviva/fronet/build/linux/x64/debug/plugins/flutter_secure_storage_linux/cmake_install.cmake")
+  include("/home/santiago/Tramaviva/fronet/build/linux/x64/debug/plugins/jni/cmake_install.cmake")
 
 endif()
 

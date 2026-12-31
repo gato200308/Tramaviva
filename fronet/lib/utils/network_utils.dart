@@ -17,14 +17,12 @@ class NetworkUtils {
   /// Prueba si el servidor backend está accesible
   static Future<bool> isServerAccessible() async {
     try {
-      final response = await http.get(
-        Uri.parse('${ApiConfig.baseUrl}/'),
-        headers: ApiConfig.defaultHeaders,
-      ).timeout(const Duration(seconds: 5));
-      
+      final response = await http
+          .get(ApiConfig.uri('/'), headers: ApiConfig.defaultHeaders)
+          .timeout(const Duration(seconds: 5));
+
       return response.statusCode < 500;
-    } catch (e) {
-      print('Error al verificar servidor: $e');
+    } catch (_) {
       return false;
     }
   }
@@ -33,15 +31,12 @@ class NetworkUtils {
   static Future<Map<String, bool>> testFullConnectivity() async {
     bool hasInternet = await hasInternetConnection();
     bool serverAccessible = false;
-    
+
     if (hasInternet) {
       serverAccessible = await isServerAccessible();
     }
-    
-    return {
-      'internet': hasInternet,
-      'server': serverAccessible,
-    };
+
+    return {'internet': hasInternet, 'server': serverAccessible};
   }
 
   /// Obtiene información detallada del error de red

@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
-import '../services/favorite_service.dart';
 import '../models/product.dart';
-import '../widgets/product_item_new.dart';
+import '../services/favorite_service.dart';
+import '../widgets/product_grid.dart';
 import '../services/cart_service.dart';
 
 class FavoriteScreen extends StatelessWidget {
@@ -19,14 +19,7 @@ class FavoriteScreen extends StatelessWidget {
           if (favorites.isEmpty) {
             return const Center(child: Text('No tienes favoritos aún.'));
           }
-          return ListView(
-            children: favorites.map(
-              (p) => ProductItemNew(
-                product: p,
-                onAddToCart: () => cartSrv.add(p),
-              ),
-            ).toList(),
-          );
+          return ProductGrid(products: favorites, onAddToCart: cartSrv.add);
         },
       ),
     );

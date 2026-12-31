@@ -1,14 +1,16 @@
 import 'package:flutter/material.dart';
 import '../models/product.dart';
-import '../widgets/product_item_new.dart';
+import '../widgets/product_grid.dart';
 import '../widgets/fake_button.dart';
 import '../services/session_service.dart';
 import 'account_screen.dart';
 import '../services/cart_service.dart';
 import '../services/product_service.dart';
+import '../config/app_theme.dart';
+import '../widgets/seller_home_actions.dart';
 import 'cart_screen.dart';
 import 'history_screen.dart';
-import 'favorite_screen.dart'; // 👈 Importamos la nueva pantalla
+import 'favorite_screen.dart';
 
 class HomeScreen extends StatelessWidget {
   const HomeScreen({super.key});
@@ -19,11 +21,10 @@ class HomeScreen extends StatelessWidget {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Guru Store'),
+        title: const Text('Tramaviva'),
         actions: [
-          // ❤️ Botón de favoritos
           IconButton(
-            icon: const Icon(Icons.favorite, color: Colors.red),
+            icon: const Icon(Icons.favorite, color: AppColors.cream),
             tooltip: 'Ver Favoritos',
             onPressed: () {
               Navigator.push(
@@ -33,7 +34,6 @@ class HomeScreen extends StatelessWidget {
             },
           ),
 
-          // 🛒 Botón de carrito
           ValueListenableBuilder<int>(
             valueListenable: cartSrv.itemCount,
             builder: (context, count, _) {
@@ -59,13 +59,13 @@ class HomeScreen extends StatelessWidget {
                           vertical: 2,
                         ),
                         decoration: BoxDecoration(
-                          color: Colors.red,
+                          color: AppColors.charcoal,
                           borderRadius: BorderRadius.circular(10),
                         ),
                         child: Text(
                           '$count',
                           style: const TextStyle(
-                            color: Colors.white,
+                            color: AppColors.cream,
                             fontSize: 12,
                           ),
                         ),
@@ -76,12 +76,12 @@ class HomeScreen extends StatelessWidget {
             },
           ),
 
-          // 👤 Botón de cuenta
           IconButton(
-            icon: const Icon(Icons.person, color: Color(0xFF8B4513)),
+            icon: const Icon(Icons.person, color: AppColors.cream),
             tooltip: 'Cuenta o Login',
             onPressed: () async {
               final user = await SessionService.getUser();
+              if (!context.mounted) return;
               if (user != null) {
                 Navigator.push(
                   context,
@@ -92,7 +92,6 @@ class HomeScreen extends StatelessWidget {
                       direccion: user['direccion'] ?? '',
                       rol: user['rol'] ?? 'usuario',
                       telefono: user['telefono'] ?? '',
-                      id: user['id'] ?? '',
                     ),
                   ),
                 );
@@ -107,8 +106,19 @@ class HomeScreen extends StatelessWidget {
         padding: const EdgeInsets.all(12),
         child: Column(
           children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+            FutureBuilder<Map<String, dynamic>?>(
+              future: SessionService.getUser(),
+              builder: (context, snapshot) {
+                return SellerHomeActions(
+                  role: snapshot.data?['rol']?.toString() ?? '',
+                );
+              },
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              alignment: WrapAlignment.center,
+              spacing: 12,
+              runSpacing: 8,
               children: [
                 FakeButton(
                   text: 'Ir al Carrito',
@@ -139,34 +149,34 @@ class HomeScreen extends StatelessWidget {
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Text('Error al cargar productos: ${snapshot.error}'),
+                          const Text('Error al cargar productos.'),
                           const SizedBox(height: 8),
                           ElevatedButton(
                             onPressed: () {
                               Navigator.pushReplacement(
                                 context,
                                 PageRouteBuilder(
-                                  pageBuilder: (_, __, ___) => const HomeScreen(),
+                                  pageBuilder: (_, __, ___) =>
+                                      const HomeScreen(),
                                   transitionDuration: Duration.zero,
                                 ),
                               );
                             },
                             child: const Text('Reintentar'),
-                          )
+                          ),
                         ],
                       ),
                     );
                   }
                   final products = snapshot.data ?? [];
                   if (products.isEmpty) {
-                    return const Center(child: Text('No hay productos por el momento.'));
+                    return const Center(
+                      child: Text('No hay productos por el momento.'),
+                    );
                   }
-                  return ListView.builder(
-                    itemCount: products.length,
-                    itemBuilder: (ctx, i) {
-                      final p = products[i];
-                      return ProductItemNew(product: p, onAddToCart: () => cartSrv.add(p));
-                    },
+                  return ProductGrid(
+                    products: products,
+                    onAddToCart: cartSrv.add,
                   );
                 },
               ),

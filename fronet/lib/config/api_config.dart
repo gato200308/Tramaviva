@@ -1,27 +1,16 @@
-import 'environment.dart';
-
 class ApiConfig {
-  static const String _devBaseUrl =
-      'http://127.0.0.1:8000';
-  static const String _stagingBaseUrl =
-      'https://gurubackend.usbtopia.usbbog.edu.co';
-  static const String _prodBaseUrl =
-      'https://gurubackend.usbtopia.usbbog.edu.co';
+  static const String baseUrl = String.fromEnvironment(
+    'API_BASE_URL',
+    defaultValue: 'http://127.0.0.1:8000',
+  );
 
-  static String get baseUrl {
-    switch (EnvironmentConfig.environment) {
-      case Environment.development:
-        return _devBaseUrl;
-      case Environment.staging:
-        return _stagingBaseUrl;
-      case Environment.production:
-        return _prodBaseUrl;
-    }
+  static Uri uri(String path) {
+    final normalizedBase = baseUrl.replaceAll(RegExp(r'/+$'), '');
+    final normalizedPath = path.startsWith('/') ? path : '/$path';
+    return Uri.parse('$normalizedBase$normalizedPath');
   }
 
-  // Endpoints
-  static String get loginEndpoint => '$baseUrl/auth/login.php';
-  static String get productosEndpoint => '$baseUrl/products/list.php'; // <-- agregar
+  static Uri get productsUri => uri('/products/list.php');
 
   static const Duration requestTimeout = Duration(seconds: 10);
 
@@ -29,19 +18,4 @@ class ApiConfig {
     'Content-Type': 'application/json',
     'Accept': 'application/json',
   };
-
-  static bool isLocalNetwork() {
-    return baseUrl.contains('172.16.1.82');
-  }
-
-  static String get debugInfo {
-    return '''
-    Entorno: ${EnvironmentConfig.environmentName}
-    URL Base: $baseUrl
-    Endpoint Login: $loginEndpoint
-    Endpoint Productos: $productosEndpoint
-    Timeout: ${requestTimeout.inSeconds}s
-    Red Local: ${isLocalNetwork()}
-    ''';
-  }
 }

@@ -75,20 +75,45 @@ GRANT ALL PRIVILEGES ON tramaviva_test.* TO 'tramaviva_test_app'@'127.0.0.1';
 EXIT;
 ```
 
-La suite crea el esquema y el seed si aún no existen. Luego ejecútala:
+La suite crea el esquema y el seed si aún no existen. Para generar un respaldo
+privado antes de que pruebe y aplique las migraciones, indica una ruta fuera
+del repositorio:
 
 ```bash
-bash tests/security.sh
+TRAMAVIVA_TEST_BACKUP=/ruta/segura/tramaviva_test_antes.sql \
+  bash tests/security.sh
 ```
 
 La suite no borra la base de pruebas; sus fixtures son ficticios y se pueden
 reutilizar al volver a correrla.
 
-## Convertir un usuario en vendedor
+## Solicitudes para vender
 
-La conversión no tiene endpoint web. Ejecuta el comando desde `backend/` y
-confirma la operación en la consola:
+Los usuarios envían solicitudes desde **Cuenta > Quiero vender**. Solo se puede
+mantener una solicitud pendiente por usuario; rechazarla conserva el rol y
+permite volver a solicitar. La aplicación nunca asigna el rol vendedor.
+
+Antes de aplicar la migración en una base existente, guarda una copia fuera del
+repositorio. Por ejemplo:
 
 ```bash
-php scripts/promote_seller.php correo@ejemplo.com
+mariadb-dump -h 127.0.0.1 -u tramaviva_app -p tramaviva_dev \
+  > /ruta/segura/tramaviva_antes_solicitudes.sql
+mariadb -h 127.0.0.1 -u tramaviva_app -p tramaviva_dev \
+  < database/migrations/20261227_seller_applications.sql
 ```
+
+La migración crea una tabla nueva y conserva los registros existentes. Para
+revisar solicitudes, ejecuta desde `backend/`:
+
+```bash
+php scripts/seller_applications.php list pending
+php scripts/seller_applications.php approve 12
+php scripts/seller_applications.php reject 13 "Faltan ejemplos del trabajo artesanal."
+```
+
+El script solo se ejecuta por CLI y pide escribir `SI` antes de aprobar o
+rechazar. Aprobar actualiza el estado y el rol dentro de una transacción;
+rechazar guarda el motivo opcional y mantiene el rol actual. Después de una
+aprobación, el usuario debe cerrar sesión e iniciarla de nuevo para que la app
+cargue el nuevo rol.

@@ -5,6 +5,7 @@ BACKEND="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ENV_FILE="$BACKEND/.env.test"
 PORT="${TEST_HTTP_PORT:-18081}"
 BASE_URL="http://127.0.0.1:$PORT"
+TEST_DB_BACKUP="${TRAMAVIVA_TEST_BACKUP:-}"
 RUN_ID="$(date +%s%N)"
 TEMP_DIR="$(mktemp -d)"
 SERVER_PID=""
@@ -59,11 +60,41 @@ if ss -ltn | grep -Fq "127.0.0.1:$PORT "; then
     exit 2
 fi
 
+if [[ -n "$TEST_DB_BACKUP" ]]; then
+    if [[ -e "$TEST_DB_BACKUP" ]]; then
+        echo "El destino del respaldo ya existe; no se sobrescribió." >&2
+        exit 2
+    fi
+    backup_directory="$(dirname "$TEST_DB_BACKUP")"
+    mkdir -p -- "$backup_directory"
+    if ! (umask 077; mariadb-dump \
+        --defaults-extra-file="$TEMP_DIR/mariadb.cnf" \
+        --single-transaction --routines --triggers "$DB_NAME" \
+        > "$TEST_DB_BACKUP"); then
+        echo "No se pudo crear el respaldo en $TEST_DB_BACKUP; la base no fue modificada." >&2
+        exit 2
+    fi
+    chmod 600 "$TEST_DB_BACKUP"
+    if [[ ! -s "$TEST_DB_BACKUP" ]]; then
+        echo "El respaldo en $TEST_DB_BACKUP está vacío; la base no fue modificada." >&2
+        exit 2
+    fi
+    echo "Respaldo previo creado: $TEST_DB_BACKUP"
+fi
+
 db \
     -N -e "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'auth_sessions';" \
     > "$TEMP_DIR/schema_count"
 if [[ "$(cat "$TEMP_DIR/schema_count")" == "0" ]]; then
     db < "$BACKEND/database/schema.sql"
+fi
+users_before_migration="$(db -N -e 'SELECT COUNT(*) FROM usuarios;')"
+db < "$BACKEND/database/migrations/20261227_seller_applications.sql"
+db < "$BACKEND/database/migrations/20261227_seller_applications.sql"
+users_after_migration="$(db -N -e 'SELECT COUNT(*) FROM usuarios;')"
+if [[ "$users_before_migration" != "$users_after_migration" ]]; then
+    echo "FALLÓ: la migración modificó los usuarios existentes." >&2
+    exit 1
 fi
 
 db \
@@ -166,6 +197,7 @@ for route in \
     'PUT /products/update.php' \
     'DELETE /products/delete.php' \
     'POST /auth/edit_profile.php' \
+    'GET /auth/seller_application.php' \
     'POST /orders/create.php' \
     'GET /orders/list.php' \
     'POST /favoritos/add.php' \
@@ -179,6 +211,8 @@ for route in \
     assert_status 401 "$status" "$TEMP_DIR/unauthorized.json"
     UNAUTH_COUNT=$((UNAUTH_COUNT + 1))
 done
+status="$(request POST /auth/seller_application.php "$TEMP_DIR/unauthorized.json" '{}')"
+assert_status 401 "$status" "$TEMP_DIR/unauthorized.json"
 echo "PASS acceso sin token: $UNAUTH_COUNT rutas protegidas responden HTTP 401."
 
 run_email="registro-$RUN_ID@tramaviva.local"
@@ -198,14 +232,88 @@ status="$(request POST /products/add.php "$TEMP_DIR/regular_create.json" \
     '{"nombre":"No autorizado","descripcion":"test","precio":1,"stock":1}' "$REGULAR_TOKEN")"
 assert_status 403 "$status" "$TEMP_DIR/regular_create.json"
 echo "PASS registro con rol vendedor: cuenta queda como usuario y no puede crear productos."
-printf 'SI\n' | php scripts/promote_seller.php "$run_email" > "$TEMP_DIR/promotion.log"
-db -N -e "SELECT rol FROM usuarios WHERE correo = '$run_email';" > "$TEMP_DIR/promoted_role"
-if [[ "$(cat "$TEMP_DIR/promoted_role")" != "vendedor" ]]; then
-    echo "FALLÓ: el script CLI no convirtió el usuario de prueba." >&2
+application_body='{"nombre_taller":"Tejidos de prueba","ciudad":"Tunja","artesanias":"Tejidos y cestería"}'
+status="$(request POST /auth/seller_application.php "$TEMP_DIR/application.json" \
+    "$application_body" "$REGULAR_TOKEN")"
+assert_status 201 "$status" "$TEMP_DIR/application.json"
+application_id="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["solicitud"]["id"])' "$TEMP_DIR/application.json")"
+if [[ "$(db -N -e "SELECT rol FROM usuarios WHERE correo = '$run_email';")" != "usuario" ]]; then
+    echo "FALLÓ: enviar una solicitud cambió el rol del usuario." >&2
     exit 1
 fi
+status="$(request GET /auth/seller_application.php "$TEMP_DIR/application_status.json" '' "$REGULAR_TOKEN")"
+assert_status 200 "$status" "$TEMP_DIR/application_status.json"
+python3 - "$TEMP_DIR/application_status.json" <<'PY'
+import json
+import sys
+application = json.load(open(sys.argv[1], encoding="utf-8"))["solicitud"]
+assert application["status"] == "pending"
+assert application["workshop_name"] == "Tejidos de prueba"
+PY
+status="$(request POST /auth/seller_application.php "$TEMP_DIR/duplicate_application.json" \
+    "$application_body" "$REGULAR_TOKEN")"
+assert_status 409 "$status" "$TEMP_DIR/duplicate_application.json"
+php scripts/seller_applications.php list pending > "$TEMP_DIR/pending_applications.log"
+if ! grep -Fq "#$application_id | pending | $run_email" "$TEMP_DIR/pending_applications.log"; then
+    echo "FALLÓ: el script de consola no listó la solicitud pendiente." >&2
+    exit 1
+fi
+printf 'SI\n' | php scripts/seller_applications.php reject "$application_id" \
+    'Faltan ejemplos del trabajo artesanal.' > "$TEMP_DIR/rejection.log"
+if [[ "$(db -N -e "SELECT rol FROM usuarios WHERE correo = '$run_email';")" != "usuario" ]]; then
+    echo "FALLÓ: rechazar una solicitud cambió el rol del usuario." >&2
+    exit 1
+fi
+status="$(request GET /auth/seller_application.php "$TEMP_DIR/rejected_application.json" '' "$REGULAR_TOKEN")"
+assert_status 200 "$status" "$TEMP_DIR/rejected_application.json"
+python3 - "$TEMP_DIR/rejected_application.json" <<'PY'
+import json
+import sys
+application = json.load(open(sys.argv[1], encoding="utf-8"))["solicitud"]
+assert application["status"] == "rejected"
+assert application["review_note"] == "Faltan ejemplos del trabajo artesanal."
+PY
+
+status="$(request POST /auth/seller_application.php "$TEMP_DIR/resubmitted_application.json" \
+    "$application_body" "$REGULAR_TOKEN")"
+assert_status 201 "$status" "$TEMP_DIR/resubmitted_application.json"
+application_id="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["solicitud"]["id"])' "$TEMP_DIR/resubmitted_application.json")"
+printf 'SI\n' | php scripts/seller_applications.php approve "$application_id" \
+    > "$TEMP_DIR/approval.log"
+db -N -e "SELECT rol FROM usuarios WHERE correo = '$run_email';" > "$TEMP_DIR/promoted_role"
+if [[ "$(cat "$TEMP_DIR/promoted_role")" != "vendedor" ]]; then
+    echo "FALLÓ: aprobar la solicitud no convirtió al usuario de prueba." >&2
+    exit 1
+fi
+status="$(request GET /auth/seller_application.php "$TEMP_DIR/approved_application.json" '' "$REGULAR_TOKEN")"
+assert_status 200 "$status" "$TEMP_DIR/approved_application.json"
+python3 - "$TEMP_DIR/approved_application.json" <<'PY'
+import json
+import sys
+assert json.load(open(sys.argv[1], encoding="utf-8"))["solicitud"]["status"] == "approved"
+PY
+status="$(request POST /auth/seller_application.php "$TEMP_DIR/seller_resubmit.json" \
+    "$application_body" "$REGULAR_TOKEN")"
+assert_status 403 "$status" "$TEMP_DIR/seller_resubmit.json"
+status="$(request POST /auth/login.php "$TEMP_DIR/promoted_login.json" \
+    "$(printf '{"correo":"%s","contrasena":"usuario-pruebas-2026"}' "$run_email")")"
+assert_status 200 "$status" "$TEMP_DIR/promoted_login.json"
+python3 - "$TEMP_DIR/promoted_login.json" <<'PY'
+import json
+import sys
+assert json.load(open(sys.argv[1], encoding="utf-8"))["user"]["rol"] == "vendedor"
+PY
 PASSED=$((PASSED + 1))
-echo "PASS ascenso de rol: solo el script CLI convierte al usuario en vendedor."
+echo "PASS solicitud de venta: pendiente única; solo la aprobación CLI asigna rol vendedor."
+
+if php scripts/promote_seller.php "$run_email" > "$TEMP_DIR/direct_promotion.log" 2>&1; then
+    echo "FALLÓ: la promoción directa por consola no fue deshabilitada." >&2
+    exit 1
+fi
+if [[ "$(db -N -e "SELECT rol FROM usuarios WHERE correo = '$run_email';")" != "vendedor" ]]; then
+    echo "FALLÓ: el script antiguo cambió el rol del usuario." >&2
+    exit 1
+fi
 
 foreign_id="$(db -N -e "SELECT p.id FROM productos p JOIN usuarios u ON u.id=p.vendedor_id WHERE u.correo='test-vendedor@tramaviva.local' AND p.nombre='TEST Producto de propietaria' LIMIT 1;")"
 owner_two_login='{"correo":"test-vendedor@tramaviva.local","contrasena":"tramaviva-test-2026"}'
@@ -275,7 +383,8 @@ echo "PASS límite de intentos: 5.º intento devuelve HTTP 429."
 for path in \
     '/.env' '/.env.test' '/.env.example' \
     '/database/schema.sql' '/docs/seguridad.md' \
-    '/scripts/promote_seller.php' '/tests/security.sh'; do
+    '/scripts/promote_seller.php' '/scripts/seller_applications.php' \
+    '/tests/security.sh'; do
     status="$(curl -sS --max-time 5 -o "$TEMP_DIR/blocked.json" -w '%{http_code}' "$BASE_URL$path")"
     assert_status 404 "$status" "$TEMP_DIR/blocked.json"
 done

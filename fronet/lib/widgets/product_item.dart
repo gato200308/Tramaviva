@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import '../models/product.dart';
 import '../screens/product_detail_screen.dart';
 import '../services/favorite_service.dart';
+import '../config/app_theme.dart';
+import '../utils/price_formatter.dart';
 
 class ProductItem extends StatelessWidget {
   final Product product;
@@ -25,7 +27,17 @@ class ProductItem extends StatelessWidget {
     final url = product.imageUrl;
     // Usa un asset de placeholder ya existente si no hay URL
     const placeholder = 'assets/logosinfondo.png';
-    Widget placeholderWidget = Image.asset(placeholder, width: 60, height: 60, fit: BoxFit.cover);
+    Widget placeholderWidget = ColoredBox(
+      color: AppColors.cream,
+      child: Center(
+        child: Image.asset(
+          placeholder,
+          width: 40,
+          height: 40,
+          fit: BoxFit.contain,
+        ),
+      ),
+    );
 
     try {
       if (url.isEmpty) return placeholderWidget;
@@ -37,7 +49,12 @@ class ProductItem extends StatelessWidget {
           fit: BoxFit.cover,
           frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
             if (wasSynchronouslyLoaded) return child;
-            if (frame == null) return const SizedBox(width: 60, height: 60, child: Center(child: CircularProgressIndicator(strokeWidth: 2)));
+            if (frame == null)
+              return const SizedBox(
+                width: 60,
+                height: 60,
+                child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
+              );
             return child;
           },
           errorBuilder: (context, error, stackTrace) {
@@ -45,7 +62,13 @@ class ProductItem extends StatelessWidget {
           },
         );
       }
-      return Image.asset(url, width: 60, height: 60, fit: BoxFit.cover);
+      return Image.asset(
+        url,
+        width: 60,
+        height: 60,
+        fit: BoxFit.cover,
+        errorBuilder: (context, error, stackTrace) => placeholderWidget,
+      );
     } catch (_) {
       return placeholderWidget;
     }
@@ -67,7 +90,7 @@ class ProductItem extends StatelessWidget {
             ),
           ),
           title: Text(product.name),
-          subtitle: Text('\$${product.price.toStringAsFixed(2)}'),
+          subtitle: Text(formatCop(product.price)),
           trailing: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -79,7 +102,7 @@ class ProductItem extends StatelessWidget {
                   return IconButton(
                     icon: Icon(
                       isFav ? Icons.favorite : Icons.favorite_border,
-                      color: isFav ? Colors.red : null,
+                      color: isFav ? AppColors.terracotta : null,
                     ),
                     onPressed: () => FavoriteService.toggleFavorite(product),
                   );

@@ -22,13 +22,23 @@ La migración `database/migrations/20261226_auth_security.sql` agrega la ruta
 de foto de perfil, la tabla `auth_sessions` y `login_rate_limits`. Es aditiva:
 no elimina tablas, columnas ni filas.
 
-Antes de aplicarla a `tramaviva_dev`, se guardó una copia privada fuera del
-repositorio en `~/respaldos_tramaviva/`. La migración se aplica una sola vez:
+Antes de aplicar una migración a una base existente, guarda una copia privada
+fuera del repositorio. La migración de solicitudes para vender agrega una tabla
+sin eliminar ni modificar filas existentes:
 
 ```bash
 cd backend
+mariadb-dump -h 127.0.0.1 -u tramaviva_app -p tramaviva_dev \
+ > /ruta/segura/tramaviva_antes_solicitudes.sql
 mariadb -h 127.0.0.1 -u tramaviva_app -p tramaviva_dev \
-  < database/migrations/20261226_auth_security.sql
+ < database/migrations/20261227_seller_applications.sql
+```
+
+La migración de autenticación existente se aplica así:
+
+```bash
+mariadb -h 127.0.0.1 -u tramaviva_app -p tramaviva_dev \
+ < database/migrations/20261226_auth_security.sql
 ```
 
 No importes volcados antiguos. La suite de integración usa una base y un usuario
@@ -39,19 +49,22 @@ separados: `tramaviva_test` y `tramaviva_test_app`.
 Configura `.env.test` con credenciales de `tramaviva_test` y ejecuta:
 
 ```bash
-bash tests/security.sh
+TRAMAVIVA_TEST_BACKUP=/ruta/segura/tramaviva_test_antes.sql \
+  bash tests/security.sh
 ```
 
 La suite comprueba login correcto/incorrecto, ausencia del hash en la respuesta,
 hash del token persistido, límite de intentos, rutas protegidas sin token,
-prohibición de autoasignarse vendedor, propiedad de productos, rechazo de PAN y
-CVV, rechazo de archivos que no son imágenes, revocación por logout y acceso
-HTTP a `.env`, `database/`, `docs/`, `scripts/` y `tests/` usando `php -S` con
-`router.php`. Los datos de prueba se conservan únicamente en la base de pruebas.
+solicitud de vendedor única, rechazo y aprobación desde CLI, propiedad de
+productos, rechazo de PAN y CVV, rechazo de archivos que no son imágenes,
+revocación por logout y acceso HTTP a archivos y directorios privados. Los
+datos de prueba se conservan únicamente en la base de pruebas.
 
-Para ascender un usuario se utiliza `php scripts/promote_seller.php correo`;
-el programa verifica que corre en CLI y pide confirmación interactiva. La ruta
-web de `scripts/` está denegada.
+Para listar, aprobar o rechazar solicitudes utiliza
+`php scripts/seller_applications.php` desde la consola. El script pide
+confirmación para cambiar el estado; aprobar cambia el rol dentro de la misma
+transacción. La promoción directa anterior está deshabilitada y `scripts/` no
+es accesible por web.
 
 ## Pendientes
 

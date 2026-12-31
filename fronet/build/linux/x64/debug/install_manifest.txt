@@ -1,7 +1,10 @@
-/home/santiago/Tramaviva/fronet/build/linux/x64/debug/bundle/guru_app
+/home/santiago/Tramaviva/fronet/build/linux/x64/debug/bundle/tramaviva
 /home/santiago/Tramaviva/fronet/build/linux/x64/debug/bundle/data/icudtl.dat
 /home/santiago/Tramaviva/fronet/build/linux/x64/debug/bundle/lib/libflutter_linux_gtk.so
 /home/santiago/Tramaviva/fronet/build/linux/x64/debug/bundle/lib/libfile_selector_linux_plugin.so
+/home/santiago/Tramaviva/fronet/build/linux/x64/debug/bundle/lib/libflutter_secure_storage_linux_plugin.so
+/home/santiago/Tramaviva/fronet/build/linux/x64/debug/bundle/lib/libdartjni.so
+/home/santiago/Tramaviva/fronet/build/linux/x64/debug/bundle/lib/native_assets.json
 /home/santiago/Tramaviva/fronet/build/linux/x64/debug/bundle/data/flutter_assets/packages/intl_phone_number_input/assets/flags/py.png
 /home/santiago/Tramaviva/fronet/build/linux/x64/debug/bundle/data/flutter_assets/packages/intl_phone_number_input/assets/flags/bq.png
 /home/santiago/Tramaviva/fronet/build/linux/x64/debug/bundle/data/flutter_assets/packages/intl_phone_number_input/assets/flags/hu.png
