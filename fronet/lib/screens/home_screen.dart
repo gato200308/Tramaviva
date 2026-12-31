@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import '../models/product.dart';
 import '../widgets/product_grid.dart';
-import '../widgets/fake_button.dart';
 import '../services/session_service.dart';
 import 'account_screen.dart';
 import '../services/cart_service.dart';
@@ -9,7 +8,6 @@ import '../services/product_service.dart';
 import '../config/app_theme.dart';
 import '../widgets/seller_home_actions.dart';
 import 'cart_screen.dart';
-import 'history_screen.dart';
 import 'favorite_screen.dart';
 
 class HomeScreen extends StatelessWidget {
@@ -115,28 +113,6 @@ class HomeScreen extends StatelessWidget {
               },
             ),
             const SizedBox(height: 8),
-            Wrap(
-              alignment: WrapAlignment.center,
-              spacing: 12,
-              runSpacing: 8,
-              children: [
-                FakeButton(
-                  text: 'Ir al Carrito',
-                  onPressed: () => Navigator.push(
-                    context,
-                    MaterialPageRoute(builder: (_) => const CartScreen()),
-                  ),
-                ),
-                FakeButton(
-                  text: 'Ver Historial',
-                  onPressed: () => Navigator.push(
-                    context,
-                    MaterialPageRoute(builder: (_) => const HistoryScreen()),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
             Expanded(
               child: FutureBuilder<List<Product>>(
                 future: ProductService.fetchProducts(),

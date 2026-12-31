@@ -9,8 +9,8 @@ Tramaviva esté certificado en ISO 27001.
 | Control | Qué se implementó |
 | --- | --- |
 | 5.34 — Privacidad y protección de PII | Los identificadores usados por el limitador se guardan como HMAC; no se registran contraseñas, tokens ni cuerpos de autenticación. Las consultas de pedidos, perfil, favoritos, pagos y envíos se limitan al usuario de la sesión. No se guardan PAN ni CVV. |
-| 8.5 — Autenticación segura | `password_hash`/`password_verify`; registro público asigna solo rol `usuario`; sesión aleatoria de 256 bits con vencimiento de 8 horas; solo el SHA-256 del token se guarda en `auth_sessions`; Bearer token, revocación por logout y cambio de contraseña; 5 fallos por identidad/IP en 15 minutos provocan bloqueo de 15 minutos. |
-| 8.15 — Registro de eventos | Los errores registran un evento y el tipo de excepción, sin mensajes SQL, contraseñas ni tokens. El servidor integrado registra solicitudes y códigos, no cabeceras Bearer ni cuerpos. |
+| 8.5 — Autenticación segura | `password_hash`/`password_verify`; registro público asigna solo rol `usuario`; solo un script CLI asigna `admin`; sesión aleatoria de 256 bits con vencimiento de 8 horas; solo el SHA-256 del token se guarda en `auth_sessions`; Bearer token, revocación por logout y cambio de contraseña; 5 fallos por identidad/IP en 15 minutos provocan bloqueo de 15 minutos. |
+| 8.15 — Registro de eventos | Las revisiones de solicitudes registran admin, fecha y motivo. Los errores registran evento y tipo de excepción, sin mensajes SQL, contraseñas ni tokens. El servidor integrado registra solicitudes y códigos, no cabeceras Bearer ni cuerpos. |
 | 8.24 — Uso de criptografía | Contraseñas con `password_hash`; tokens de sesión con `random_bytes` y hash SHA-256; HMAC-SHA-256 para pseudonimizar la clave del limitador. |
 | 8.25 — Desarrollo seguro | Helpers comunes, migración aditiva, suite repetible sobre `tramaviva_test`, fixtures ficticios y separación del entorno de desarrollo. |
 | 8.26 — Requisitos de seguridad de aplicaciones | Las escrituras requieren sesión; los productos requieren rol vendedor y propiedad; los IDs de usuario/vendedor se derivan del token; se valida el payload y se filtran los datos de respuesta. |
@@ -23,8 +23,10 @@ de foto de perfil, la tabla `auth_sessions` y `login_rate_limits`. Es aditiva:
 no elimina tablas, columnas ni filas.
 
 Antes de aplicar una migración a una base existente, guarda una copia privada
-fuera del repositorio. La migración de solicitudes para vender agrega una tabla
-sin eliminar ni modificar filas existentes:
+fuera del repositorio. La migración de solicitudes para vender agrega una tabla sin eliminar ni
+modificar filas existentes. Para habilitar admins, la migración
+`20261230_admin_seller_reviews.sql` solo amplía el ENUM de rol y agrega una
+columna e índice de auditoría; conserva usuarios y solicitudes:
 
 ```bash
 cd backend
@@ -32,6 +34,8 @@ mariadb-dump -h 127.0.0.1 -u tramaviva_app -p tramaviva_dev \
  > /ruta/segura/tramaviva_antes_solicitudes.sql
 mariadb -h 127.0.0.1 -u tramaviva_app -p tramaviva_dev \
  < database/migrations/20261227_seller_applications.sql
+mariadb -h 127.0.0.1 -u tramaviva_app -p tramaviva_dev \
+ < database/migrations/20261230_admin_seller_reviews.sql
 ```
 
 La migración de autenticación existente se aplica así:
@@ -55,16 +59,17 @@ TRAMAVIVA_TEST_BACKUP=/ruta/segura/tramaviva_test_antes.sql \
 
 La suite comprueba login correcto/incorrecto, ausencia del hash en la respuesta,
 hash del token persistido, límite de intentos, rutas protegidas sin token,
-solicitud de vendedor única, rechazo y aprobación desde CLI, propiedad de
-productos, rechazo de PAN y CVV, rechazo de archivos que no son imágenes,
-revocación por logout y acceso HTTP a archivos y directorios privados. Los
-datos de prueba se conservan únicamente en la base de pruebas.
+solicitud de vendedor única, 403 para usuarios regulares en el panel admin,
+asignación de admin por CLI y auditoría de revisiones, propiedad de productos,
+rechazo de PAN y CVV, rechazo de archivos que no son imágenes, revocación por
+logout y acceso HTTP a archivos y directorios privados. Los datos de prueba se
+conservan únicamente en la base de pruebas.
 
-Para listar, aprobar o rechazar solicitudes utiliza
-`php scripts/seller_applications.php` desde la consola. El script pide
-confirmación para cambiar el estado; aprobar cambia el rol dentro de la misma
-transacción. La promoción directa anterior está deshabilitada y `scripts/` no
-es accesible por web.
+El rol admin se asigna exclusivamente con `php scripts/set_admin.php <correo>`
+desde la consola. El panel exige token y rol admin en todas sus rutas. La
+revisión guarda la identidad del administrador, la fecha y el motivo; aprobar
+cambia el rol vendedor dentro de la misma transacción. `scripts/` no es
+accesible por web.
 
 ## Pendientes
 

@@ -108,12 +108,46 @@ revisar solicitudes, ejecuta desde `backend/`:
 
 ```bash
 php scripts/seller_applications.php list pending
-php scripts/seller_applications.php approve 12
-php scripts/seller_applications.php reject 13 "Faltan ejemplos del trabajo artesanal."
 ```
 
-El script solo se ejecuta por CLI y pide escribir `SI` antes de aprobar o
-rechazar. Aprobar actualiza el estado y el rol dentro de una transacción;
-rechazar guarda el motivo opcional y mantiene el rol actual. Después de una
-aprobación, el usuario debe cerrar sesión e iniciarla de nuevo para que la app
-cargue el nuevo rol.
+## Administración de solicitudes
+
+Solo una cuenta con rol `admin` ve **Panel de administrador**. Cada operación
+del panel exige un token válido y vuelve a verificar el rol en el backend.
+Aprobar o rechazar requiere un motivo y confirmación; el sistema registra el
+admin revisor y la fecha, y al aprobar asigna el rol vendedor en la misma
+transacción. La cuenta aprobada debe cerrar sesión y entrar de nuevo para
+actualizar su rol.
+
+Para asignar admin, primero registra una cuenta normal y luego, desde `backend/`,
+ejecuta el script exclusivamente en consola:
+
+```bash
+php scripts/set_admin.php correo@ejemplo.com
+```
+
+Escribe `SI` para confirmar. La cuenta debe volver a iniciar sesión. El registro
+web no asigna roles privilegiados y `scripts/` está bloqueado por el router.
+
+El administrador también puede listar y revisar solicitudes por CLI; el motivo
+y el correo de la cuenta admin son obligatorios:
+
+```bash
+php scripts/seller_applications.php list pending
+php scripts/seller_applications.php approve 12 correo@ejemplo.com "Taller verificado."
+php scripts/seller_applications.php reject 13 correo@ejemplo.com "Faltan ejemplos."
+```
+
+Las acciones de revisión CLI piden escribir `SI` y guardan el revisor y la
+fecha. No escribas contraseñas ni tokens en comandos o registros.
+
+La migración `database/migrations/20261230_admin_seller_reviews.sql` amplía el
+ENUM del rol y agrega la identidad del revisor; no elimina filas. Respáldala
+antes de aplicarla a una base existente:
+
+```bash
+mariadb-dump -h 127.0.0.1 -u tramaviva_app -p tramaviva_dev \
+  > /ruta/segura/tramaviva_antes_admin.sql
+mariadb -h 127.0.0.1 -u tramaviva_app -p tramaviva_dev \
+  < database/migrations/20261230_admin_seller_reviews.sql
+```

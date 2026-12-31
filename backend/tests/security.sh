@@ -91,9 +91,17 @@ fi
 users_before_migration="$(db -N -e 'SELECT COUNT(*) FROM usuarios;')"
 db < "$BACKEND/database/migrations/20261227_seller_applications.sql"
 db < "$BACKEND/database/migrations/20261227_seller_applications.sql"
+applications_before_migration="$(db -N -e 'SELECT COUNT(*) FROM seller_applications;')"
+db < "$BACKEND/database/migrations/20261230_admin_seller_reviews.sql"
+db < "$BACKEND/database/migrations/20261230_admin_seller_reviews.sql"
 users_after_migration="$(db -N -e 'SELECT COUNT(*) FROM usuarios;')"
+applications_after_migration="$(db -N -e 'SELECT COUNT(*) FROM seller_applications;')"
 if [[ "$users_before_migration" != "$users_after_migration" ]]; then
     echo "FALLÓ: la migración modificó los usuarios existentes." >&2
+    exit 1
+fi
+if [[ "$applications_before_migration" != "$applications_after_migration" ]]; then
+    echo "FALLÓ: la migración modificó las solicitudes existentes." >&2
     exit 1
 fi
 
@@ -139,7 +147,6 @@ assert_status() {
     local expected="$1" actual="$2" file="$3"
     if [[ "$actual" != "$expected" ]]; then
         echo "FALLÓ: esperado HTTP $expected, recibido $actual ($(basename "$file"))." >&2
-        cat "$file" >&2
         exit 1
     fi
     python3 - "$file" <<'PY'
@@ -198,6 +205,8 @@ for route in \
     'DELETE /products/delete.php' \
     'POST /auth/edit_profile.php' \
     'GET /auth/seller_application.php' \
+    'GET /auth/admin_seller_applications.php' \
+    'POST /auth/admin_seller_applications.php' \
     'POST /orders/create.php' \
     'GET /orders/list.php' \
     'POST /favoritos/add.php' \
@@ -224,6 +233,15 @@ if [[ "$(cat "$TEMP_DIR/role")" != "usuario" ]]; then
     echo "FALLÓ: registro público pudo asignar rol vendedor." >&2
     exit 1
 fi
+forged_admin_email="registro-admin-$RUN_ID@tramaviva.local"
+forged_admin_body="$(printf '{"nombre":"Admin no autorizado","correo":"%s","contrasena":"usuario-pruebas-2026","rol":"admin"}' "$forged_admin_email")"
+status="$(request POST /auth/register.php "$TEMP_DIR/register_admin.json" "$forged_admin_body")"
+assert_status 201 "$status" "$TEMP_DIR/register_admin.json"
+if [[ "$(db -N -e "SELECT rol FROM usuarios WHERE correo = '$forged_admin_email';")" != "usuario" ]]; then
+    echo "FALLÓ: el registro público pudo asignar rol admin." >&2
+    exit 1
+fi
+echo "PASS registro con rol admin solicitado: cuenta queda como usuario."
 status="$(request POST /auth/login.php "$TEMP_DIR/regular_login.json" \
     "$(printf '{"correo":"%s","contrasena":"usuario-pruebas-2026"}' "$run_email")")"
 assert_status 200 "$status" "$TEMP_DIR/regular_login.json"
@@ -258,8 +276,53 @@ if ! grep -Fq "#$application_id | pending | $run_email" "$TEMP_DIR/pending_appli
     echo "FALLÓ: el script de consola no listó la solicitud pendiente." >&2
     exit 1
 fi
-printf 'SI\n' | php scripts/seller_applications.php reject "$application_id" \
-    'Faltan ejemplos del trabajo artesanal.' > "$TEMP_DIR/rejection.log"
+admin_email="admin-$RUN_ID@tramaviva.local"
+admin_body="$(printf '{"nombre":"Admin de prueba","correo":"%s","contrasena":"usuario-pruebas-2026"}' "$admin_email")"
+status="$(request POST /auth/register.php "$TEMP_DIR/admin_register.json" "$admin_body")"
+assert_status 201 "$status" "$TEMP_DIR/admin_register.json"
+printf 'SI\n' | php scripts/set_admin.php "$admin_email" > "$TEMP_DIR/set_admin.log"
+if [[ "$(db -N -e "SELECT rol FROM usuarios WHERE correo = '$admin_email';")" != "admin" ]]; then
+    echo "FALLÓ: el script CLI no asignó el rol admin." >&2
+    exit 1
+fi
+status="$(request POST /auth/login.php "$TEMP_DIR/admin_login.json" \
+    "$(printf '{"correo":"%s","contrasena":"usuario-pruebas-2026"}' "$admin_email")")"
+assert_status 200 "$status" "$TEMP_DIR/admin_login.json"
+ADMIN_TOKEN="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["token"])' "$TEMP_DIR/admin_login.json")"
+admin_id="$(db -N -e "SELECT id FROM usuarios WHERE correo = '$admin_email';")"
+for method in GET POST; do
+    status="$(request "$method" /auth/admin_seller_applications.php \
+        "$TEMP_DIR/regular_admin_access.json" \
+        '{"id":1,"accion":"reject","motivo":"No autorizado"}' "$REGULAR_TOKEN")"
+    assert_status 403 "$status" "$TEMP_DIR/regular_admin_access.json"
+done
+status="$(request GET /auth/admin_seller_applications.php \
+    "$TEMP_DIR/admin_applications.json" '' "$ADMIN_TOKEN")"
+assert_status 200 "$status" "$TEMP_DIR/admin_applications.json"
+python3 - "$TEMP_DIR/admin_applications.json" "$application_id" <<'PY'
+import json
+import sys
+payload = json.load(open(sys.argv[1], encoding="utf-8"))
+assert payload["success"] is True
+application = next(
+    item for item in payload["solicitudes"]
+    if str(item["id"]) == sys.argv[2]
+)
+assert application["status"] == "pending"
+assert "contrasena" not in application
+assert "token" not in application
+PY
+status="$(request POST /auth/admin_seller_applications.php \
+    "$TEMP_DIR/admin_reject.json" \
+    "$(printf '{"id":%s,"accion":"reject","motivo":"Faltan ejemplos."}' "$application_id")" \
+    "$ADMIN_TOKEN")"
+assert_status 200 "$status" "$TEMP_DIR/admin_reject.json"
+review_audit="$(db -N -e "SELECT CONCAT(status, '|', reviewed_by, '|', (reviewed_at IS NOT NULL), '|', review_note) FROM seller_applications WHERE id = $application_id;")"
+if [[ "$review_audit" != "rejected|$admin_id|1|Faltan ejemplos." ]]; then
+    echo "FALLÓ: el rechazo no guardó revisor, fecha y motivo." >&2
+    exit 1
+fi
+echo "PASS panel admin: usuario normal recibe 403; admin lista y rechaza con auditoría."
 if [[ "$(db -N -e "SELECT rol FROM usuarios WHERE correo = '$run_email';")" != "usuario" ]]; then
     echo "FALLÓ: rechazar una solicitud cambió el rol del usuario." >&2
     exit 1
@@ -271,15 +334,18 @@ import json
 import sys
 application = json.load(open(sys.argv[1], encoding="utf-8"))["solicitud"]
 assert application["status"] == "rejected"
-assert application["review_note"] == "Faltan ejemplos del trabajo artesanal."
+assert application["review_note"] == "Faltan ejemplos."
 PY
 
 status="$(request POST /auth/seller_application.php "$TEMP_DIR/resubmitted_application.json" \
     "$application_body" "$REGULAR_TOKEN")"
 assert_status 201 "$status" "$TEMP_DIR/resubmitted_application.json"
 application_id="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["solicitud"]["id"])' "$TEMP_DIR/resubmitted_application.json")"
-printf 'SI\n' | php scripts/seller_applications.php approve "$application_id" \
-    > "$TEMP_DIR/approval.log"
+status="$(request POST /auth/admin_seller_applications.php \
+    "$TEMP_DIR/admin_approve.json" \
+    "$(printf '{"id":%s,"accion":"approve","motivo":"Taller verificado."}' "$application_id")" \
+    "$ADMIN_TOKEN")"
+assert_status 200 "$status" "$TEMP_DIR/admin_approve.json"
 db -N -e "SELECT rol FROM usuarios WHERE correo = '$run_email';" > "$TEMP_DIR/promoted_role"
 if [[ "$(cat "$TEMP_DIR/promoted_role")" != "vendedor" ]]; then
     echo "FALLÓ: aprobar la solicitud no convirtió al usuario de prueba." >&2
@@ -290,8 +356,15 @@ assert_status 200 "$status" "$TEMP_DIR/approved_application.json"
 python3 - "$TEMP_DIR/approved_application.json" <<'PY'
 import json
 import sys
-assert json.load(open(sys.argv[1], encoding="utf-8"))["solicitud"]["status"] == "approved"
+application = json.load(open(sys.argv[1], encoding="utf-8"))["solicitud"]
+assert application["status"] == "approved"
+assert application["review_note"] == "Taller verificado."
 PY
+review_audit="$(db -N -e "SELECT CONCAT(status, '|', reviewed_by, '|', (reviewed_at IS NOT NULL), '|', review_note) FROM seller_applications WHERE id = $application_id;")"
+if [[ "$review_audit" != "approved|$admin_id|1|Taller verificado." ]]; then
+    echo "FALLÓ: la aprobación no guardó revisor, fecha y motivo." >&2
+    exit 1
+fi
 status="$(request POST /auth/seller_application.php "$TEMP_DIR/seller_resubmit.json" \
     "$application_body" "$REGULAR_TOKEN")"
 assert_status 403 "$status" "$TEMP_DIR/seller_resubmit.json"
@@ -304,7 +377,28 @@ import sys
 assert json.load(open(sys.argv[1], encoding="utf-8"))["user"]["rol"] == "vendedor"
 PY
 PASSED=$((PASSED + 1))
-echo "PASS solicitud de venta: pendiente única; solo la aprobación CLI asigna rol vendedor."
+echo "PASS solicitud de venta: pendiente única; solo la aprobación admin asigna rol vendedor."
+
+cli_email="admin-cli-test-$RUN_ID@tramaviva.local"
+cli_body="$(printf '{"nombre":"Usuario para revisión CLI","correo":"%s","contrasena":"usuario-pruebas-2026"}' "$cli_email")"
+status="$(request POST /auth/register.php "$TEMP_DIR/cli_register.json" "$cli_body")"
+assert_status 201 "$status" "$TEMP_DIR/cli_register.json"
+status="$(request POST /auth/login.php "$TEMP_DIR/cli_login.json" \
+    "$(printf '{"correo":"%s","contrasena":"usuario-pruebas-2026"}' "$cli_email")")"
+assert_status 200 "$status" "$TEMP_DIR/cli_login.json"
+CLI_TOKEN="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["token"])' "$TEMP_DIR/cli_login.json")"
+status="$(request POST /auth/seller_application.php "$TEMP_DIR/cli_application.json" \
+    "$application_body" "$CLI_TOKEN")"
+assert_status 201 "$status" "$TEMP_DIR/cli_application.json"
+cli_application_id="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["solicitud"]["id"])' "$TEMP_DIR/cli_application.json")"
+printf 'SI\n' | php scripts/seller_applications.php reject "$cli_application_id" \
+    "$admin_email" 'Revisión de consola.' > "$TEMP_DIR/cli_rejection.log"
+cli_review_audit="$(db -N -e "SELECT CONCAT(status, '|', reviewed_by, '|', (reviewed_at IS NOT NULL), '|', review_note) FROM seller_applications WHERE id = $cli_application_id;")"
+if [[ "$cli_review_audit" != "rejected|$admin_id|1|Revisión de consola." ]]; then
+    echo "FALLÓ: la revisión CLI no guardó revisor, fecha y motivo." >&2
+    exit 1
+fi
+echo "PASS revisión por consola: exige correo admin y deja auditoría."
 
 if php scripts/promote_seller.php "$run_email" > "$TEMP_DIR/direct_promotion.log" 2>&1; then
     echo "FALLÓ: la promoción directa por consola no fue deshabilitada." >&2
@@ -384,6 +478,7 @@ for path in \
     '/.env' '/.env.test' '/.env.example' \
     '/database/schema.sql' '/docs/seguridad.md' \
     '/scripts/promote_seller.php' '/scripts/seller_applications.php' \
+    '/scripts/set_admin.php' \
     '/tests/security.sh'; do
     status="$(curl -sS --max-time 5 -o "$TEMP_DIR/blocked.json" -w '%{http_code}' "$BASE_URL$path")"
     assert_status 404 "$status" "$TEMP_DIR/blocked.json"

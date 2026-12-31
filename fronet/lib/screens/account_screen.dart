@@ -4,6 +4,8 @@ import '../services/session_service.dart';
 import '../config/app_theme.dart';
 import '../widgets/seller_application_panel.dart';
 import 'edit_profile_screen.dart';
+import 'history_screen.dart';
+import 'admin_seller_applications_screen.dart';
 
 const kBeige = AppColors.cream;
 const kMarron = AppColors.terracotta;
@@ -97,6 +99,8 @@ class AccountScreen extends StatelessWidget {
                   Text(
                     rol == 'vendedor'
                         ? 'Cuenta de vendedor'
+                        : rol == 'admin'
+                        ? 'Cuenta de administrador'
                         : 'Cuenta de usuario',
                     style: const TextStyle(
                       fontSize: 22,
@@ -148,6 +152,49 @@ class AccountScreen extends StatelessWidget {
                     const SellerApplicationPanel(),
                   ],
                   const SizedBox(height: 28),
+                  ElevatedButton(
+                    onPressed: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => const HistoryScreen(),
+                        ),
+                      );
+                    },
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: kAzul,
+                      foregroundColor: AppColors.cream,
+                      elevation: 2,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    child: const Text('Ver Historial'),
+                  ),
+                  const SizedBox(height: 12),
+                  if (rol.trim().toLowerCase() == 'admin') ...[
+                    ElevatedButton(
+                      onPressed: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) =>
+                                const AdminSellerApplicationsScreen(),
+                          ),
+                        );
+                      },
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: kDorado,
+                        foregroundColor: AppColors.cream,
+                        elevation: 2,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                      child: const Text('Panel de administrador'),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
                   ElevatedButton(
                     onPressed: () async {
                       await Navigator.of(context).push(

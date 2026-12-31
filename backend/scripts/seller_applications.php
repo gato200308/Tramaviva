@@ -11,8 +11,8 @@ $usage = static function (): never {
         STDERR,
         "Uso:\n"
         . "  php scripts/seller_applications.php list [pending|approved|rejected|all]\n"
-        . "  php scripts/seller_applications.php approve <id>\n"
-        . "  php scripts/seller_applications.php reject <id> [motivo]\n"
+        . "  php scripts/seller_applications.php approve <id> <admin-correo> <motivo>\n"
+        . "  php scripts/seller_applications.php reject <id> <admin-correo> <motivo>\n"
     );
     exit(2);
 };
@@ -84,14 +84,16 @@ if ($applicationId === false) {
     $usage();
 }
 
-$reviewNote = $command === 'reject' ? trim($argv[3] ?? '') : '';
-if (strlen($reviewNote) > 500) {
-    fwrite(STDERR, "El motivo no puede superar 500 caracteres.\n");
+$reviewerEmail = strtolower(trim($argv[3] ?? ''));
+$reviewNote = trim($argv[4] ?? '');
+if (filter_var($reviewerEmail, FILTER_VALIDATE_EMAIL) === false
+    || $reviewNote === '' || strlen($reviewNote) > 500) {
+    fwrite(STDERR, "Indica el correo del administrador y un motivo de hasta 500 caracteres.\n");
     exit(2);
 }
 
 if ($command === 'approve') {
-    fwrite(STDOUT, "¿Aprobar la solicitud #$applicationId y habilitar el rol vendedor? Escribe SI: ");
+    fwrite(STDOUT, "¿Aprobar la solicitud #$applicationId? Escribe SI: ");
 } else {
     fwrite(STDOUT, "¿Rechazar la solicitud #$applicationId? Escribe SI: ");
 }
@@ -102,6 +104,17 @@ if (trim((string) fgets(STDIN)) !== 'SI') {
 
 try {
     $conn->beginTransaction();
+    $stmt = $conn->prepare(
+        "SELECT id FROM usuarios WHERE correo = :correo AND rol = 'admin' FOR UPDATE"
+    );
+    $stmt->execute(['correo' => $reviewerEmail]);
+    $reviewerId = $stmt->fetchColumn();
+    if ($reviewerId === false) {
+        $conn->rollBack();
+        fwrite(STDERR, "La cuenta indicada no tiene el rol admin.\n");
+        exit(1);
+    }
+
     $stmt = $conn->prepare(
         'SELECT user_id FROM seller_applications WHERE id = :id'
     );
@@ -152,18 +165,25 @@ try {
 
         $stmt = $conn->prepare(
             "UPDATE seller_applications
-             SET status = 'approved', review_note = NULL, reviewed_at = UTC_TIMESTAMP()
-             WHERE id = :id AND status = 'pending'"
-        );
-        $stmt->execute(['id' => $applicationId]);
-    } else {
-        $stmt = $conn->prepare(
-            "UPDATE seller_applications
-             SET status = 'rejected', review_note = :review_note, reviewed_at = UTC_TIMESTAMP()
+             SET status = 'approved', review_note = :review_note,
+                 reviewed_at = UTC_TIMESTAMP(), reviewed_by = :reviewed_by
              WHERE id = :id AND status = 'pending'"
         );
         $stmt->execute([
-            'review_note' => $reviewNote === '' ? null : $reviewNote,
+            'review_note' => $reviewNote,
+            'reviewed_by' => $reviewerId,
+            'id' => $applicationId,
+        ]);
+    } else {
+        $stmt = $conn->prepare(
+            "UPDATE seller_applications
+             SET status = 'rejected', review_note = :review_note,
+                 reviewed_at = UTC_TIMESTAMP(), reviewed_by = :reviewed_by
+             WHERE id = :id AND status = 'pending'"
+        );
+        $stmt->execute([
+            'review_note' => $reviewNote,
+            'reviewed_by' => $reviewerId,
             'id' => $applicationId,
         ]);
     }
